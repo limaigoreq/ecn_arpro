@@ -1,0 +1,5 @@
+build/
+CMakeLists.txt.user*
+subject/*.aux
+subject/*.log
+subject/*.out

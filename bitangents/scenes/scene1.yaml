@@ -1,0 +1,7 @@
+# Scene: start, goal, ship clearance and circular obstacles (center x, y and radius r)
+# Kind by radius: r<0.9 enemy ship, <1.3 monster, <1.8 maelstrom, <2.4 volcano, else island
+clearance: 0.5
+start: [-8, 0]
+goal: [14, 0]
+obstacles:
+  - {x: 5, y: 0, r: 2.6}

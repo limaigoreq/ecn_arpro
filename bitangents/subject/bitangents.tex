@@ -1,0 +1,374 @@
+\documentclass{ecnreport}
+\usepackage{algorithm2e}
+\usepackage{tikz}
+\usetikzlibrary{calc,angles,quotes}
+%
+\stud{Option Robotique, Control \& Robotics master}
+\topic{Advanced Programming}
+
+ \setlength{\parindent}{1.5em}
+
+\newcommand{\indented}[1]
+{
+ \begin{minipage}{.5cm}
+~
+ \end{minipage}
+ \begin{minipage}{0.9\linewidth}
+#1
+ \end{minipage}
+
+}
+
+
+\begin{document}
+
+\inserttitle{Advanced Programming}
+\insertsubtitle{Sailing among obstacles: bitangent graph and A*}
+
+\newcommand{\var}[1]{\texttt{\upshape #1}}
+
+\section{Context}
+
+A pirate ship must reach a treasure island at the other side of a sea scattered with circular obstacles (rocks, islands, monsters, maelstroms, enemy ships\ldots). The ship cannot cross an obstacle: it can only sail along straight segments and around obstacles.
+
+A classical result states that a shortest path between two points among disjoint discs is made of:
+\begin{itemize}
+ \item straight segments that are \emph{tangent} to the discs they touch (\emph{bitangents} between two discs, or tangents from the start/goal point to a disc),
+ \item circular arcs following the boundary of a disc, between two tangent points lying on it.
+\end{itemize}
+Hence we can build a \emph{graph} whose nodes are the start, the goal and all tangent points, and whose edges are the free segments and the arcs. The shortest path in this graph is the shortest path of the ship, and it is found with the provided A* path planning algorithm.
+
+\begin{figure}[h!]\centering
+\includegraphics[width=.6\linewidth]{scene.png}
+\caption{Scene 4. Blue: graph (segments and arcs) between tangent points (white dots). Orange: shortest path found by A*. Red ring: clearance of the ship around obstacles.}
+\label{fig:scene}
+\end{figure}
+
+\newpage
+
+\section{Underlying maths}
+
+A scene is described as:
+\begin{itemize}
+ \item Two 2D points \okt{start} and \okt{goal}
+ \item A list of circular obstacles
+\end{itemize}
+
+The core concepts is the bitangent of two circles (Fig \ref{fig:bitangent}). This builds the fundamental edges of the main graph.
+Segments passing through \okt{start} and \okt{goal} are then simple tangents to some circles.
+It is completed with arcs between tangent points of the same circle, allowing to go round a circle.
+These points and connections define a navigation graph, that is given to a solver to find the shortest path.
+
+\begin{figure}[h!]\centering
+\begin{tikzpicture}[scale=1.0, >=stealth]
+ \pgfmathsetmacro{\rone}{1.6}\pgfmathsetmacro{\rtwo}{1.0}
+ \pgfmathsetmacro{\cx}{7}\pgfmathsetmacro{\cy}{2.4}
+ \pgfmathsetmacro{\dd}{sqrt(\cx*\cx+\cy*\cy)}
+ \pgfmathsetmacro{\th}{atan2(\cy,\cx)}
+ \pgfmathsetmacro{\be}{acos((\rone-\rtwo)/\dd)}
+ \pgfmathsetmacro{\ga}{acos((\rone+\rtwo)/\dd)}
+ \pgfmathsetmacro{\ae}{\th+\be}   % angle of the external tangent points
+ \pgfmathsetmacro{\ai}{\th-\ga}   % angle of the internal tangent point on C1
+ \coordinate (C1) at (0,0);\coordinate (C2) at (\cx,\cy);
+ % axes
+ \draw[->,gray] (-2.3,-2.6) -- (-0.8,-2.6) node[right]{$x$};
+ \draw[->,gray] (-2.3,-2.6) -- (-2.3,-1.4) node[above]{$y$};
+ % circles
+ \draw[thick,blue!60!black,fill=blue!8] (C1) circle (\rone);
+ \draw[thick,blue!60!black,fill=blue!8] (C2) circle (\rtwo);
+ \fill (C1) circle (1.5pt) node[below=3pt]{$C_1=(x_1,y_1)$};
+ \fill (C2) circle (1.5pt) ;
+ \node[anchor=west] at ($(C2)+(\rtwo+0.15,-0.3)$) {$C_2=(x_2,y_2)$};
+ \draw[dashed] (C1) -- (C2) node[pos=.3,above,sloped]{$d$};
+ \draw[dashed,gray] (C1) -- ++(2.4,0);
+ \draw[->,blue!60!black] (C1) -- node[pos=.55,above]{$r_1$} ++({\rone*cos(165)},{\rone*sin(165)});
+ \draw[->,blue!60!black] (C2) -- node[pos=.5,left]{$r_2$} ++({\rtwo*cos(250)},{\rtwo*sin(250)});
+ % external tangent
+ \coordinate (P1) at ({\rone*cos(\ae)},{\rone*sin(\ae)});
+ \coordinate (P2) at ($(C2)+({\rtwo*cos(\ae)},{\rtwo*sin(\ae)})$);
+ \draw[very thick,orange] (P1) -- (P2) node[pos=.5,above,sloped]{external tangent};
+ \draw[gray] (C1) -- (P1); \draw[gray] (C2) -- (P2);
+ \fill[red] (P1) circle (2pt) node[above left]{$p_1$};
+ \fill[red] (P2) circle (2pt) node[above right]{$p_2$};
+ % internal tangent
+ \coordinate (Q1) at ({\rone*cos(\ai)},{\rone*sin(\ai)});
+ \coordinate (Q2) at ($(C2)+({\rtwo*cos(\ai+180)},{\rtwo*sin(\ai+180)})$);
+ \draw[very thick,green!50!black] (Q1) -- (Q2) node[pos=.55,below,sloped]{internal tangent};
+ \draw[gray] (C1) -- (Q1); \draw[gray] (C2) -- (Q2);
+ \fill[red] (Q1) circle (2pt);\fill[red] (Q2) circle (2pt);
+ % angles
+ \draw[->] (1.9,0) arc (0:\th:1.9);
+ \path (C1) ++({\th/2}:2.15) node{$\theta$};
+ \draw[->] ({1.25*cos(\th)},{1.25*sin(\th)}) arc (\th:\ae:1.25);
+ \path (C1) ++({\th+\be/2}:0.9) node{$\beta$};
+ \draw[->] (1.9,0) arc (0:\ai:1.9);
+ \path (C1) ++({\ai/2}:2.2) node{$\gamma$};
+\end{tikzpicture}
+\caption{Bitangents of two circles. $\theta$ is the direction from $C_1$ to $C_2$. The \emph{external} tangent touches both circles at the same angle $\theta+\beta$ ($p_1=C_1+r_1(\cos,\sin)$, $p_2=C_2+r_2(\cos,\sin)$). The \emph{internal} tangent touches $C_1$ at $\theta-\gamma$ and $C_2$ at $\theta-\gamma+\pi$. Each point stores its \var{angle} around its obstacle.}
+\label{fig:bitangent}
+\end{figure}
+
+
+In practice, when having more than 2 obstacles, some bitangents or arcs might collide with other obstacles and should not be considered. Overall the project is thus composed of these steps:
+
+\begin{enumerate}
+ \item Build the bitangents and tangents
+ \item Add non-colliding segments and arcs to a graph
+ \item Solve using A*
+\end{enumerate}
+
+Three core structures are thus used to implement the problem:
+\begin{itemize}
+ \item \okt{Point}: a simple 2D point, that may belong to a circle or not
+ \item \okt{Obstacle}: an obstacle with a center and a radius, that can compute tangents (to points) or bitangents (to other obstacles)
+ \item \okt{Graph}: a graph of all Point's of interest in the scene, and the edges (lines / arcs) that connect them. Then finding the shortest path is trivial.
+\end{itemize}
+
+
+\section{Structures and missing implementation}
+
+From a programming point of view, 3 core structures are involved: \okt{Point}, \okt{Obstacle} and \okt{Graph}.
+Other structures exist in the project, mainly for planning and display purposes.
+
+All comparisons with 0 (e.g. is a point inside a circle, is a point on a line...) should be done with some threshold $\epsilon = 10^ {-6}$.
+
+\subsection{Point (provided)}
+
+This class represents a 2D point that can be on an obstacle (tangent points) or not (start and goal). The corresponding maths is basic trigonometry and is already implemented.\\
+It has 4 member variables:
+\begin{center}\small
+ \begin{tabular}{|c|c|c|}\hline
+  \bf Name & \bf Type & \bf Use \\\hline
+  \texttt{x} & \texttt{double} & $x$-coordinate \\\hline
+  \texttt{y} & \texttt{double} & $y$-coordinate \\\hline
+  \texttt{obs} & \texttt{std::optional<Obstacle>} & the underlying obstacle, if any \\\hline
+  \texttt{angle} & \texttt{double} & the angle of the point on the obstacle, if \okt{obs.has\_value()} \\\hline
+ \end{tabular}
+\end{center}
+
+It has a few helper member functions:
+
+\begin{itemize}
+ \item \texttt{Point(double x, double y)}: constructor from 2D coordinates
+ \item \texttt{Point(const Obstacle \&o, double angle)}: constructor from an obstacle and an angle \\
+ \indented{in this case $\left\{\begin{array}{cc}x &= obs.x + obs.rad\times \cos angle \\ y& = obs.y + obs.rad\times \sin angle\end{array}\right.$}
+ \item \texttt{double distance(const Point \&other) const}\\
+  \indented{returns the Euclidean distance to another point}
+ \item \texttt{bool onSameObstacle(const Point \&other) const}\\
+  \indented{returns whether or not this point is on the same obstacle as the other one}
+ \item \texttt{double arcLength(const Point \&other) const;}\\
+  \indented{returns the arc length between this point and the other, assuming they are on the same obstacle}
+\end{itemize}
+
+
+\subsection{Obstacle (partially done)}
+
+This class represents a 2D circle with classical \okt{(x,y,rad)} member variables.\\
+It has 4 member functions, related to trigonometric computation.
+
+\paragraph{Implemented already: collision-checking}
+
+\begin{itemize}
+ \item \texttt{bool collidesWithSegment(const Point \&p1, const Point \&p2) const}\\
+  \indented{ true if this circle collides with the segment [p1,p2]}
+ \item \texttt{bool collidesWithArc(const Point \&p1, const Point \&p2) const}\\
+  \indented{true if the shorter arc between p1 and p2 (belonging to another circle) enters this circle}
+\end{itemize}
+
+\paragraph{To be implemented: tangent / bitangent generation}
+
+%   \begin{itemize}
+\paragraph*{\okt{std::vector<Point> tangentsFrom(const Point \&p) const}}~\\
+\indented{returns all tangents from this circle going through point p (e.g.\ start or goal)\\
+a tangent is just defined with the point of this circle.}
+\fbox{\parbox{0.92\linewidth}{
+\begin{algorithm}[H]
+\caption{Tangents from an external point $p$}
+\KwIn{\texttt{this} obstacle (\var{x, y, rad}), external point (\var{p.x, p.y})}
+\KwOut{vector of tangent points, empty if $p$ is inside or on the circle}
+$d \leftarrow$ distance from the center to $p$\;
+\uIf{$d \le \var{rad}$}{
+\tcp{Point is inside the obstacle, no tangents}
+  \Return $\{\}$\;
+}
+$\theta \leftarrow \mathrm{atan2}(p.y - y,\; p.x - x)$\;
+$\beta \leftarrow \arccos(\var{rad}/d)$\;
+$p_1 \leftarrow$ \var{Point(*this, $\theta+\beta$)}\;
+$p_2 \leftarrow$ \var{Point(*this, $\theta-\beta$)}\;
+\Return $\{p_1, p_2\}$\;
+\end{algorithm}
+}}
+\paragraph*{\texttt{\textbf{std::vector<std::pair<Point, Point>> bitangents(const Obstacle \&other) const}}}~\\
+ \indented{ returns the bitangents between this circle and the other one. \\
+ A bitangent is defined by 2 points, one from each circle}
+\fbox{\parbox{0.92\linewidth}{%
+\begin{algorithm}[H]
+\caption{Bitangents between two circles}
+\KwIn{\texttt{this} obstacle (\var{x, y, rad}),\\ \hspace{1.5cm}\texttt{other} obstacle (\var{other.x, other.y, other.rad})}
+\KwOut{vector of contact-point pairs, empty if one circle contains the other}
+$d \leftarrow $ distance between the centers\;
+$\theta \leftarrow \mathrm{atan2}(\var{other.y} - \var{y},\; \var{other.x} - \var{x})$\;
+\BlankLine
+\tcp{inner bitangents}
+\If{$d > |\var{rad} - \var{other.rad}|$}{
+  $\beta \leftarrow \arccos\left(\dfrac{\var{rad} - \var{other.rad}}{d}\right)$\;
+  \For{$s \in \{+1, -1\}$}{
+    add pair (\var{Point(*this, $\theta + s\beta$)}, \var{Point(other, $\theta + s\beta$)})\;
+  }
+}
+\BlankLine
+\tcp{outer bitangents}
+\If{$d > \var{rad} + \var{other.rad}$}{
+  $\gamma \leftarrow \arccos\left(\dfrac{\var{rad} + \var{other.rad}}{d}\right)$\;
+  \For{$s \in \{+1, -1\}$}{
+    add pair (\var{Point(*this, $\theta + s\gamma$)}, \var{Point(other, $\theta + s\gamma + \pi$)})\;
+  }
+}
+\end{algorithm}
+}}
+% \end{itemize}
+
+\subsection{Graph (partially done)}
+
+This class is the graph itself, including the bitangent graph (from obstacles) and the tangents from start and goal. As a graph it has only 2 member variables:
+\begin{center}\small
+ \begin{tabular}{|c|c|c|}\hline
+  \bf Name & \bf Type & \bf Use \\\hline
+  \texttt{nodes} & \texttt{vector<Point>} & the nodes (or vertices) of the graph \\\hline
+  \texttt{adj} & \texttt{std::vector<std::vector<Edge>>} & adjacency list of edges for each node \\\hline
+ \end{tabular}
+\end{center}
+ \okt{Edge} is a small helper struct containing an index (\okt{to}) and a distance (\okt{dist}).
+The list of edges is written as a \texttt{vector} of the same size as \okt{nodes}.
+As such, if \okt{Edge\{to=4, dist=3.14\}} is in \okt{adj[2]} it means nodes number 2 and 4 are connected, with a distance of 3.14.
+
+\paragraph*{Implemented: helper functions}
+
+\begin{itemize}
+ \item \texttt{std::vector<std::pair<T, T>> allPairsOf(const std::vector<T> \&v)}\\
+ \indented{returns a list of all pairs of elements of \okt{v}}
+ \item \texttt{std::vector<std::vector<int>> obstaclePoints(const std::vector<Point> \&nodes)}
+  \indented{returns a list of indices of nodes belonging to the same obstacle}
+\end{itemize}
+
+\paragraph*{To be implemented: single-edge construction and graph assembly}
+
+\paragraph*{\texttt{void Graph::addEdge(int i1, int i2, const std::vector<Obstacle> \&obstacles)}}~\\
+\indented{adds edges between nodes \var{i1} and \var{i2} if the connecting path is collision-free.}
+\fbox{\parbox{0.92\linewidth}{%
+\begin{algorithm}[H]
+\caption{Adding an edge to the visibility graph}
+\KwIn{node indices \var{i1}, \var{i2}, obstacles}
+\KwOut{edge added to the adjacency lists, or nothing}
+$p_1 \leftarrow$ \var{nodes[i1]}, $p_2 \leftarrow$ \var{nodes[i2]}\;
+\BlankLine
+\eIf{$p_1$ and $p_2$ are on the same obstacle}{
+  \If{the arc between $p_1$ and $p_2$ is not free}{
+    \Return\;
+  }
+  $dist \leftarrow$ arc length between $p_1$ and $p_2$\;
+}{
+  \If{the segment between $p_1$ and $p_2$ is not free}{
+    \Return\;
+  }
+  $dist \leftarrow$ distance between $p_1$ and $p_2$\;
+}
+\BlankLine
+add (\var{i2}, $dist$) to \var{adj[i1]}\;
+add (\var{i1}, $dist$) to \var{adj[i2]}\;
+\end{algorithm}}
+}\\
+
+In practice we can also call \okt{addEdge(Point, Point, Obstacles)}: in this case the points will be added to the node list, and your index-based \okt{addEdge} will be called with the correct indices.
+
+\newpage
+\paragraph*{\texttt{Graph::Graph(const std::vector<Obstacle> \&obstacles, Point start, Point goal)}}~\\
+\indented{The graph constructor puts everything together.\\
+This is done in 4 steps, use the provided \var{addNode(p)} (returns the node index) and the \var{addEdge} variants to implement:}
+
+\begin{enumerate}
+ \item Add start and goal nodes (indices 0 and 1) and the 0-1 edge
+ \item Add nodes and edges coming from tangents from start and goal to every obstacles
+ \item Add nodes and edges coming from bitangents between any two obstacles
+ \item Add arc edges between all existing nodes that belong to the same obstacles
+\end{enumerate}
+
+\fbox{\parbox{0.92\linewidth}{%
+\begin{algorithm}[H]
+\caption{Building the visibility graph}
+\KwIn{\texttt{start}, \texttt{goal}, obstacles}
+\KwOut{nodes and adjacency lists of the visibility graph}
+\BlankLine
+\tcp{add base nodes and, if free, the straight line}
+\var{addEdge(start, goal, obstacles)}\;
+\BlankLine
+\tcp{bitangents between all pairs of obstacles}
+\For{each pair $(o_1, o_2)$ in \var{allPairsOf(obstacles)}}{
+  \For{each $(p_1, p_2)$ in \var{o\_1.bitangents(o\_2)}}{
+    \var{addEdge($p_1$, $p_2$, obstacles)}\;
+  }
+}
+\BlankLine
+\tcp{tangents from start and goal}
+\For{$s \in \{0, 1\}$}{
+  $P \leftarrow$ \var{nodes[s]}\;
+  \For{each obstacle $o$, each $q$ in \var{o.tangentsFrom(P)}}{
+    \var{addEdge($s$, $q$, obstacles)}\;
+  }
+}
+\BlankLine
+\tcp{arcs between all pairs of nodes on the same obstacle}
+\For{each group $g$ in \var{obstaclePoints(nodes)}}{
+  \For{each pair $(m, n)$ in \var{allPairsOf($g$)}}{
+    \var{addEdge($m$, $n$, obstacles)}\;
+  }
+}
+\end{algorithm}
+}}
+
+
+
+% \emph{C++:}
+% \begin{itemize}\itemsep0pt
+%  \item ``no obstacle collides'' is a job for \var{std::none\_of(obstacles.begin(), obstacles.end(), [\&](const Obstacle \&o)\{ \ldots \})}: write it once as a small helper (a lambda or a \var{static} function) instead of repeating it;
+%  \item take obstacles by \var{const} reference (\var{const auto \&o}), never copy an \var{Obstacle} or a \var{Point} in a loop;
+%  \item keep the node indices of each obstacle in a \var{std::vector<std::vector<int>>} indexed like \var{obstacles};
+%  \item loop over the pairs $(m,n)$ with two nested indexed loops, $n>m$, so that each arc is added once;
+%  \item bitangent results can be unpacked with structured bindings: \var{for (const auto \&[p, q] : o1.bitangents(o2))}.
+% \end{itemize}
+
+\newpage
+
+\section{Executables}
+
+Two executables are built from this code:
+
+\begin{enumerate}
+ \item \okt{tests} will run many tests to check all functions, focus on this one to check if your code works
+ \item \okt{main} runs an interactive map where you can move obstacles and start/goal
+\end{enumerate}
+
+
+\section{Tips}
+
+\begin{itemize}
+ \item Draw a small example on paper before coding the collision and tangent functions. All the math you need is given in the algorithms above.
+ \item Use \var{std::atan2}, \var{std::acos}. Use \var{Point::distance} for any distance between two points. Clamp the argument of \var{acos} to $[-1,1]$ to protect against rounding.
+ \item Prefer the standard library to hand-written code: \var{std::vector}, \var{std::none\_of}, \var{std::clamp}, \var{std::min}, range-for, \var{auto}, \var{const} references. No \var{new}/\var{delete}, no raw arrays.
+ \item Use the debugger or print values when a test fails: the test name tells which function is wrong.
+ \item Do not modify provided files: the grading uses its own copies.
+\end{itemize}
+
+\section{Bonus}
+
+The current code builds a new graph each time any object is moved.
+Propose an approach (detail level is up to you) to make things possibly faster when only the boat and treasure change, but all obstacles remain the same
+\begin{enumerate}
+ \item what does and what does not need to be recomputed?
+ \item what architectural changes need to be done?
+ \item  how could we test it against the current implementation?
+\end{enumerate}
+You can use a simple text file in the project folder to answer.
+
+
+\end{document}
